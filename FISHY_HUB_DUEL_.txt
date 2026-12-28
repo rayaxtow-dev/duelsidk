@@ -1,0 +1,577 @@
+-- SERVICES
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+
+local IS_PC = not UserInputService.TouchEnabled
+local Player = Players.LocalPlayer
+
+-- THEME COLORS
+local ACCENT = Color3.fromRGB(140, 82, 255) 
+local BG_DARK = Color3.fromRGB(15, 15, 15)
+local BG_LIGHT = Color3.fromRGB(22, 22, 22)
+
+-- SAVE SYSTEM CONFIG
+local fileName = "FishyHub_Settings.json"
+local settingsData = {
+    Toggles = {},
+    DuelSpeed = 29
+}
+
+local function saveSettings()
+    local success, err = pcall(function()
+        writefile(fileName, HttpService:JSONEncode(settingsData))
+    end)
+end
+
+local function loadSettings()
+    if isfile(fileName) then
+        local success, content = pcall(function() return readfile(fileName) end)
+        if success then
+            local decoded = HttpService:JSONDecode(content)
+            settingsData = decoded
+        end
+    end
+end
+
+loadSettings()
+
+-- CHARACTER SETUP
+local Character, Humanoid, HRP, Animator
+local function setupChar(char)
+    Character = char
+    Humanoid = char:WaitForChild("Humanoid")
+    HRP = char:WaitForChild("HumanoidRootPart")
+    Animator = Humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator", Humanoid)
+end
+setupChar(Player.Character or Player.CharacterAdded:Wait())
+Player.CharacterAdded:Connect(setupChar)
+
+-- GUI ROOT
+local gui = Instance.new("ScreenGui", Player.PlayerGui)
+gui.Name = "FishyHub"
+gui.ResetOnSpawn = false
+
+--------------------------------------------------
+-- AUTO WALK / COORDINATE LOGIC
+--------------------------------------------------
+local AutoWalkEnabled = false
+local AutoRightEnabled = false
+local autoWalkPhase = 1
+local autoRightPhase = 1
+local autoWalkConnection = nil
+local autoRightConnection = nil
+
+local POSITION_1 = Vector3.new(-476.48, -6.28, 92.73)
+local POSITION_2 = Vector3.new(-483.12, -4.95, 94.80)
+local POSITION_R1 = Vector3.new(-476.16, -6.52, 25.62)
+local POSITION_R2 = Vector3.new(-483.04, -5.09, 23.14)
+
+local coordESPFolder = workspace:FindFirstChild("FishyCoordESP") or Instance.new("Folder", workspace)
+coordESPFolder.Name = "FishyCoordESP"
+
+local function createCoordMarker(position, labelText, color)
+    local dot = Instance.new("Part", coordESPFolder)
+    dot.Name = "CoordMarker_" .. labelText
+    dot.Anchored = true
+    dot.CanCollide = false
+    dot.CastShadow = false
+    dot.Material = Enum.Material.Neon
+    dot.Color = color
+    dot.Shape = Enum.PartType.Ball
+    dot.Size = Vector3.new(1, 1, 1)
+    dot.Position = position
+    dot.Transparency = 0.4
+
+    local bb = Instance.new("BillboardGui", dot)
+    bb.AlwaysOnTop = true
+    bb.Size = UDim2.new(0, 80, 0, 20)
+    bb.StudsOffset = Vector3.new(0, 2, 0)
+    bb.MaxDistance = 500
+
+    local text = Instance.new("TextLabel", bb)
+    text.Size = UDim2.new(1, 0, 1, 0)
+    text.BackgroundTransparency = 1
+    text.Text = labelText
+    text.TextColor3 = color
+    text.Font = Enum.Font.GothamBold
+    text.TextSize = 10
+    return dot
+end
+
+createCoordMarker(POSITION_1, "L1", Color3.fromRGB(100, 150, 255))
+createCoordMarker(POSITION_2, "L END", Color3.fromRGB(60, 130, 255))
+createCoordMarker(POSITION_R1, "R1", Color3.fromRGB(100, 220, 180))
+createCoordMarker(POSITION_R2, "R END", Color3.fromRGB(50, 200, 150))
+
+local function stopAllWalks()
+    AutoWalkEnabled = false
+    AutoRightEnabled = false
+    if autoWalkConnection then autoWalkConnection:Disconnect() autoWalkConnection = nil end
+    if autoRightConnection then autoRightConnection:Disconnect() autoRightConnection = nil end
+end
+
+local function faceSouth()
+    if HRP then HRP.CFrame = CFrame.new(HRP.Position) * CFrame.Angles(0, 0, 0) end
+end
+
+local function faceNorth()
+    if HRP then HRP.CFrame = CFrame.new(HRP.Position) * CFrame.Angles(0, math.rad(180), 0) end
+end
+
+-- Re-using your duelSpeed for consistency
+local duelSpeed = settingsData.DuelSpeed
+
+local function startAutoWalk()
+    stopAllWalks()
+    AutoWalkEnabled = true
+    autoWalkPhase = 1
+    autoWalkConnection = RunService.Heartbeat:Connect(function()
+        if not AutoWalkEnabled or not HRP or not Humanoid then return end
+        local target = (autoWalkPhase == 1) and POSITION_1 or POSITION_2
+        local flatPos = Vector3.new(HRP.Position.X, target.Y, HRP.Position.Z)
+        
+        if (target - flatPos).Magnitude < 1.5 then
+            if autoWalkPhase == 1 then autoWalkPhase = 2 else
+                stopAllWalks()
+                faceSouth()
+            end
+            return
+        end
+        local dir = (target - HRP.Position).Unit
+        Humanoid:Move(dir, false)
+        HRP.AssemblyLinearVelocity = Vector3.new(dir.X * duelSpeed, HRP.AssemblyLinearVelocity.Y, dir.Z * duelSpeed)
+    end)
+end
+
+local function startAutoRight()
+    stopAllWalks()
+    AutoRightEnabled = true
+    autoRightPhase = 1
+    autoRightConnection = RunService.Heartbeat:Connect(function()
+        if not AutoRightEnabled or not HRP or not Humanoid then return end
+        local target = (autoRightPhase == 1) and POSITION_R1 or POSITION_R2
+        local flatPos = Vector3.new(HRP.Position.X, target.Y, HRP.Position.Z)
+        
+        if (target - flatPos).Magnitude < 1.5 then
+            if autoRightPhase == 1 then autoRightPhase = 2 else
+                stopAllWalks()
+                faceNorth()
+            end
+            return
+        end
+        local dir = (target - HRP.Position).Unit
+        Humanoid:Move(dir, false)
+        HRP.AssemblyLinearVelocity = Vector3.new(dir.X * duelSpeed, HRP.AssemblyLinearVelocity.Y, dir.Z * duelSpeed)
+    end)
+end
+
+--------------------------------------------------
+-- DUEL BOOSTER LOGIC
+--------------------------------------------------
+local duelEnabled = false
+local speedConn
+
+local function updateDuelSpeed()
+    if speedConn then speedConn:Disconnect() end
+    if not duelEnabled then return end
+    speedConn = RunService.Stepped:Connect(function()
+        if not Character or not Humanoid or not HRP then return end
+        if Humanoid:GetState() == Enum.HumanoidStateType.Running then
+            local md = Humanoid.MoveDirection
+            if md.Magnitude > 0 then
+                HRP.Velocity = Vector3.new(md.X * duelSpeed, HRP.Velocity.Y, md.Z * duelSpeed)
+            end
+        end
+    end)
+end
+
+--------------------------------------------------
+-- UI BUILDER (SIDE BTN, TOP ISLAND, MAIN WINDOW)
+--------------------------------------------------
+-- (Kept your exact UI code here for brevity, skip to toggles)
+local sideBtn = Instance.new("TextButton", gui)
+sideBtn.Size = UDim2.new(0, 150, 0, 40)
+sideBtn.Position = UDim2.new(1, 20, 0.5, 0) 
+sideBtn.BackgroundColor3 = BG_DARK
+sideBtn.Text = ""
+Instance.new("UICorner", sideBtn).CornerRadius = UDim.new(0, 8)
+local sStroke = Instance.new("UIStroke", sideBtn)
+sStroke.Color = Color3.fromRGB(200, 50, 50)
+sStroke.Thickness = 2
+
+local sLabel = Instance.new("TextLabel", sideBtn)
+sLabel.Size = UDim2.new(1, 0, 1, 0)
+sLabel.BackgroundTransparency = 1
+sLabel.Text = "BOOSTER: OFF"
+sLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+sLabel.Font = Enum.Font.GothamBold
+sLabel.TextSize = 13
+
+sideBtn.MouseButton1Click:Connect(function()
+    duelEnabled = not duelEnabled
+    updateDuelSpeed()
+    sLabel.Text = duelEnabled and "BOOSTER: ON" or "BOOSTER: OFF"
+    sStroke.Color = duelEnabled and ACCENT or Color3.fromRGB(200, 50, 50)
+end)
+
+local openBtn = Instance.new("TextButton", gui)
+openBtn.Size = UDim2.new(0, 40, 0, 40)
+openBtn.Position = UDim2.new(0, 10, 0.5, 0)
+openBtn.BackgroundColor3 = BG_DARK
+openBtn.Text = "🐟"
+openBtn.TextSize = 25
+openBtn.Visible = false
+openBtn.Draggable = true
+openBtn.Active = true
+Instance.new("UICorner", openBtn).CornerRadius = UDim.new(1, 0)
+local btnStroke = Instance.new("UIStroke", openBtn)
+btnStroke.Color = ACCENT
+btnStroke.Thickness = 2
+
+local island = Instance.new("Frame", gui)
+island.Size = UDim2.new(0, 220, 0, 35)
+island.Position = UDim2.new(0.5, 0, 0, 10)
+island.AnchorPoint = Vector2.new(0.5, 0)
+island.BackgroundColor3 = BG_DARK
+Instance.new("UICorner", island).CornerRadius = UDim.new(0, 10)
+local iStroke = Instance.new("UIStroke", island)
+iStroke.Color = ACCENT
+iStroke.Thickness = 1.5
+
+local islandText = Instance.new("TextLabel", island)
+islandText.Size = UDim2.new(1, 0, 1, 0)
+islandText.BackgroundTransparency = 1
+islandText.Font = Enum.Font.GothamMedium
+islandText.TextSize = 13
+islandText.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+RunService.RenderStepped:Connect(function(dt)
+    local fps = math.floor(1/dt)
+    local ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+    islandText.Text = "⚡ FPS: " .. fps .. "  |  📡 PING: " .. ping .. "ms"
+end)
+
+local main = Instance.new("Frame", gui)
+main.Size = UDim2.new(0, 520, 0, 330)
+main.Position = UDim2.new(0.5, -260, 0.5, -165)
+main.BackgroundColor3 = BG_DARK
+main.Active = true
+main.Draggable = true
+main.ClipsDescendants = true
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 12)
+local mainStroke = Instance.new("UIStroke", main)
+mainStroke.Color = ACCENT
+mainStroke.Thickness = 2
+
+local hideBtn = Instance.new("TextButton", main)
+hideBtn.Size = UDim2.new(0, 30, 0, 30)
+hideBtn.Position = UDim2.new(1, -40, 0, 10)
+hideBtn.BackgroundTransparency = 1
+hideBtn.Text = "−"
+hideBtn.TextColor3 = ACCENT
+hideBtn.TextSize = 25
+hideBtn.Font = Enum.Font.GothamBold
+
+local guiTitle = Instance.new("TextLabel", main)
+guiTitle.Text = "FISHY HUB | DUELS"
+guiTitle.Font = Enum.Font.GothamBold
+guiTitle.TextSize = 18
+guiTitle.TextColor3 = ACCENT
+guiTitle.BackgroundTransparency = 1
+guiTitle.Position = UDim2.new(0, 20, 0, 10)
+guiTitle.Size = UDim2.new(0, 200, 0, 30)
+guiTitle.TextXAlignment = Enum.TextXAlignment.Left
+
+local function createHeader(txt, x)
+    local t = Instance.new("TextLabel", main)
+    t.Text = txt:upper()
+    t.Font = Enum.Font.GothamBold
+    t.TextSize = 14
+    t.TextColor3 = Color3.fromRGB(150, 150, 150)
+    t.BackgroundTransparency = 1
+    t.Position = UDim2.new(0, x, 0, 50)
+    t.Size = UDim2.new(0, 240, 0, 20)
+    t.TextXAlignment = Enum.TextXAlignment.Left
+end
+
+createHeader("Movement", 20)
+createHeader("Miscellaneous", 270)
+
+local function container(x)
+    local f = Instance.new("ScrollingFrame", main)
+    f.Position = UDim2.new(0, x, 0, 80)
+    f.Size = UDim2.new(0, 230, 0, 230)
+    f.BackgroundTransparency = 1
+    f.ScrollBarThickness = 2
+    f.ScrollBarImageColor3 = ACCENT
+    f.CanvasSize = UDim2.new(0,0,0,500) 
+    return f
+end
+
+local moveFrame = container(20)
+local miscFrame = container(270)
+
+local function toggle(parent, text, y, callback)
+    local b = Instance.new("TextButton", parent)
+    b.Size = UDim2.new(1, -5, 0, 35)
+    b.Position = UDim2.new(0, 0, 0, y)
+    b.Text = "  " .. text
+    b.Font = Enum.Font.GothamMedium
+    b.TextSize = 13
+    b.TextColor3 = Color3.fromRGB(200, 200, 200)
+    b.BackgroundColor3 = BG_LIGHT
+    b.TextXAlignment = Enum.TextXAlignment.Left
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    
+    local indicator = Instance.new("Frame", b)
+    indicator.AnchorPoint = Vector2.new(1, 0.5)
+    indicator.Position = UDim2.new(1, -10, 0.5, 0)
+    indicator.Size = UDim2.new(0, 12, 0, 12)
+    indicator.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+    Instance.new("UICorner", indicator).CornerRadius = UDim.new(1, 0)
+
+    local on = false
+    if settingsData.Toggles[text] then
+        on = true
+        indicator.BackgroundColor3 = ACCENT
+        b.TextColor3 = Color3.fromRGB(255, 255, 255)
+        task.spawn(function() callback(true) end)
+    end
+
+    b.MouseButton1Click:Connect(function()
+        on = not on
+        TweenService:Create(indicator, TweenInfo.new(0.2), {BackgroundColor3 = on and ACCENT or Color3.fromRGB(40, 40, 40)}):Play()
+        b.TextColor3 = on and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(200, 200, 200)
+        settingsData.Toggles[text] = on
+        saveSettings()
+        callback(on)
+    end)
+end
+
+local function setVisible(state)
+    main.Visible = state
+    openBtn.Visible = not state
+    local targetX = state and 20 or -160
+    TweenService:Create(sideBtn, TweenInfo.new(0.3), {Position = UDim2.new(1, targetX, 0.5, 0)}):Play()
+end
+
+openBtn.MouseButton1Click:Connect(function() setVisible(true) end)
+hideBtn.MouseButton1Click:Connect(function() setVisible(false) end)
+
+--------------------------------------------------
+-- MOVEMENT TAB TOGGLES
+--------------------------------------------------
+toggle(moveFrame, "Infinite Jump", 0, function(on) infinityJumpEnabled = on end)
+toggle(moveFrame, "Slow Fall", 45, function(on) slowFallEnabled = on end)
+
+local speed45Conn
+toggle(moveFrame, "Speed 45", 90, function(on)
+    if on then
+        speed45Conn = RunService.RenderStepped:Connect(function()
+            local md = Humanoid.MoveDirection
+            if md.Magnitude > 0 then
+                if IS_PC then Humanoid.WalkSpeed = 45 else
+                    HRP.AssemblyLinearVelocity = Vector3.new(md.X * 45, HRP.AssemblyLinearVelocity.Y, md.Z * 45)
+                end
+            end
+        end)
+    else
+        if speed45Conn then speed45Conn:Disconnect() speed45Conn=nil end
+        Humanoid.WalkSpeed = 16
+    end
+end)
+
+local stealConn
+toggle(moveFrame, "Steal Speed 28", 135, function(on)
+    if on then
+        stealConn = RunService.RenderStepped:Connect(function()
+            local md = Humanoid.MoveDirection
+            if md.Magnitude > 0 then
+                if IS_PC then Humanoid.WalkSpeed = 28 else
+                    HRP.AssemblyLinearVelocity = Vector3.new(md.X * 28, HRP.AssemblyLinearVelocity.Y, md.Z * 28)
+                end
+            end
+        end)
+    else
+        if stealConn then stealConn:Disconnect() stealConn=nil end
+        Humanoid.WalkSpeed = 16
+    end
+end)
+
+toggle(moveFrame, "Drop It", 180, function(on)
+    Humanoid.UseJumpPower = true
+    Humanoid.JumpPower = on and 85 or 50
+end)
+
+local animFreezeConn
+toggle(moveFrame, "Unwalk (Freeze)", 225, function(on)
+    if on then
+        for _,t in pairs(Animator:GetPlayingAnimationTracks()) do t:Stop() end
+        animFreezeConn = Animator.AnimationPlayed:Connect(function(t) t:Stop() end)
+    else
+        if animFreezeConn then animFreezeConn:Disconnect() animFreezeConn=nil end
+    end
+end)
+
+local spinConn, align, yaw = nil, nil, 0
+toggle(moveFrame, "Spin Bot", 270, function(on)
+    if on then
+        Humanoid.AutoRotate = false
+        align = Instance.new("AlignOrientation")
+        align.Mode = Enum.OrientationAlignmentMode.OneAttachment
+        align.Attachment0 = Instance.new("Attachment", HRP)
+        align.MaxTorque = math.huge
+        align.Responsiveness = 200
+        align.Parent = HRP
+        spinConn = RunService.RenderStepped:Connect(function(dt)
+            local s = Humanoid:GetState()
+            if s == Enum.HumanoidStateType.Running or s == Enum.HumanoidStateType.Walking then
+                yaw += dt * 14
+                align.CFrame = CFrame.Angles(0, yaw, 0)
+            end
+        end)
+    else
+        Humanoid.AutoRotate = true
+        if spinConn then spinConn:Disconnect() spinConn=nil end
+        if align then align:Destroy() align=nil end
+    end
+end)
+
+-- NEW AUTO WALK TOGGLES
+toggle(moveFrame, "Auto Left", 315, function(on)
+    if on then startAutoWalk() else stopAllWalks() end
+end)
+
+toggle(moveFrame, "Auto Right", 360, function(on)
+    if on then startAutoRight() else stopAllWalks() end
+end)
+
+moveFrame.CanvasSize = UDim2.new(0,0,0,450)
+
+--------------------------------------------------
+-- MISC TAB TOGGLES
+--------------------------------------------------
+toggle(miscFrame, "Hitbox Expander", 0, function(on)
+    for _,p in pairs(Players:GetPlayers()) do
+        if p ~= Player and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+            local h = p.Character.HumanoidRootPart
+            h.Size = on and Vector3.new(6,6,6) or Vector3.new(2,2,1)
+            h.Transparency = on and 0.5 or 1
+            h.CanCollide = false
+        end
+    end
+end)
+
+local recoverConn
+toggle(miscFrame, "Anti Knockback", 45, function(on)
+    if on then
+        recoverConn = RunService.Heartbeat:Connect(function()
+            local s = Humanoid:GetState()
+            if s == Enum.HumanoidStateType.Ragdoll or s == Enum.HumanoidStateType.FallingDown or s == Enum.HumanoidStateType.Physics then
+                Humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+                Humanoid:ChangeState(Enum.HumanoidStateType.Running)
+            end
+        end)
+    else
+        if recoverConn then recoverConn:Disconnect() recoverConn=nil end
+    end
+end)
+
+toggle(miscFrame, "Anti Lag", 90, function(on)
+    settings().Rendering.QualityLevel = on and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic
+end)
+
+toggle(miscFrame, "Player ESP", 135, function(on)
+    for _,p in pairs(Players:GetPlayers()) do
+        if p ~= Player and p.Character then
+            if on then
+                if not p.Character:FindFirstChild("FishyESP") then
+                    local h = Instance.new("Highlight", p.Character)
+                    h.Name = "FishyESP"
+                    h.FillColor = ACCENT
+                end
+            else
+                local h = p.Character:FindFirstChild("FishyESP")
+                if h then h:Destroy() end
+            end
+        end
+    end
+end)
+
+local autoSteal = false
+toggle(miscFrame, "Auto Steal", 180, function(on)
+    autoSteal = on
+    if on then
+        task.spawn(function()
+            while autoSteal do
+                for _,obj in ipairs(workspace:GetDescendants()) do
+                    if obj:IsA("ProximityPrompt") and obj.Enabled and obj.ActionText and obj.ActionText:lower() == "steal" then
+                        pcall(function() fireproximityprompt(obj, obj.HoldDuration or 0) end)
+                    end
+                end
+                task.wait(0.15)
+            end
+        end)
+    end
+end)
+
+toggle(miscFrame, "Duel Booster", 225, function(on)
+    duelEnabled = on
+    updateDuelSpeed()
+    sLabel.Text = duelEnabled and "BOOSTER: ON" or "BOOSTER: OFF"
+    sStroke.Color = duelEnabled and ACCENT or Color3.fromRGB(200, 50, 50)
+end)
+
+local duelInput = Instance.new("TextBox", miscFrame)
+duelInput.Size = UDim2.new(1, -5, 0, 30)
+duelInput.Position = UDim2.new(0, 0, 0, 265)
+duelInput.BackgroundColor3 = BG_LIGHT
+duelInput.Text = tostring(settingsData.DuelSpeed)
+duelInput.PlaceholderText = "Input Speed..."
+duelInput.TextColor3 = Color3.fromRGB(255, 255, 255)
+duelInput.Font = Enum.Font.GothamMedium
+duelInput.TextSize = 12
+Instance.new("UICorner", duelInput).CornerRadius = UDim.new(0, 6)
+duelInput.FocusLost:Connect(function()
+    local val = tonumber(duelInput.Text)
+    if val then 
+        duelSpeed = val 
+        settingsData.DuelSpeed = val
+        saveSettings()
+        updateDuelSpeed() 
+    end
+end)
+
+--------------------------------------------------
+-- GLOBAL INPUTS / HEARTBEAT
+--------------------------------------------------
+local infinityJumpEnabled = false
+local jumpForce = 50
+local clampFallSpeed = 80
+local slowFallEnabled = false
+
+RunService.Heartbeat:Connect(function()
+    if not infinityJumpEnabled and not slowFallEnabled then return end
+    if HRP then
+        local limit = slowFallEnabled and 15 or clampFallSpeed
+        if HRP.Velocity.Y < -limit then
+            HRP.Velocity = Vector3.new(HRP.Velocity.X, -limit, HRP.Velocity.Z)
+        end
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    if infinityJumpEnabled and HRP then
+        HRP.Velocity = Vector3.new(HRP.Velocity.X, jumpForce, HRP.Velocity.Z)
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+    if not gpe and input.KeyCode == Enum.KeyCode.LeftControl then
+        setVisible(not main.Visible)
+    end
+end)
